@@ -14,13 +14,83 @@ if(recognition){try{recognition.stop()}catch{}}
 recognition=new Rec();recognition.lang="ru-RU";recognition.interimResults=false;recognition.onstart=()=>$("mic").textContent="🎙 Слушаю…";recognition.onend=()=>$("mic").textContent="🎙 Говорить";recognition.onerror=e=>bubble("Ошибка микрофона: "+e.error,"ai");recognition.onresult=e=>{$("message").value=e.results[0][0].transcript;send()};try{recognition.start()}catch(e){bubble("Не удалось запустить микрофон: "+e.message,"ai")}};
 $("clear").onclick=async()=>{if(!confirm("Удалить историю разговоров этой сессии?"))return;try{await post("/memory/clear",{session_id:sid});$("chatlog").innerHTML="";bubble("Память этой сессии очищена.","ai")}catch(e){bubble(e.message,"ai")}};
 document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tab,.pane").forEach(x=>x.classList.remove("active"));b.classList.add("active");$(b.dataset.tab).classList.add("active")});
-async function startCamera(){try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:640},height:{ideal:480}},audio:false});$("video").srcObject=stream;$("visionStatus").textContent="Камера включена."}catch(e){$("visionStatus").textContent="Не удалось открыть камеру: "+e.message}}
-function stopCamera(){analyzing=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$("video").srcObject=null;$("cameraBox")?.classList.remove("scanning");document.querySelector(".cameraBox").classList.remove("scanning");$("visionStatus").textContent="Камера выключена."}
-$("cameraStart").onclick=startCamera;$("cameraStop").onclick=stopCamera;
-async function analyzeFrame(){if(!stream||busy)return;const v=$("video"),c=$("canvas");if(v.readyState<2)return;busy=true;try{c.width=480;c.height=Math.round(480*v.videoHeight/v.videoWidth);c.getContext("2d").drawImage(v,0,0,c.width,c.height);const image=c.toDataURL("image/jpeg",0.58);const j=await post("/vision",{image});$("visionResult").textContent=j.answer;$("visionStatus").textContent="Последний анализ обновлён · "+new Date().toLocaleTimeString()}catch(e){$("visionStatus").textContent=e.message;analyzing=false;document.querySelector(".cameraBox").classList.remove("scanning")}finally{busy=false}}
+
 let timer=null;
-$("realtime").onclick=()=>{if(!stream){$("visionStatus").textContent="Сначала включи камеру.";return}if(analyzing){analyzing=false;clearInterval(timer);timer=null;$("realtime").textContent="Запустить анализ";document.querySelector(".cameraBox").classList.remove("scanning");$("visionStatus").textContent="Анализ остановлен.";return}analyzing=true;$("realtime").textContent="Остановить анализ";document.querySelector(".cameraBox").classList.add("scanning");analyzeFrame();timer=setInterval(analyzeFrame,1500)};
-window.addEventListener("beforeunload",stopCamera);
+
+async function startCamera(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({
+      video:{
+        facingMode:{ideal:"environment"},
+        width:{ideal:640},
+        height:{ideal:480}
+      },
+      audio:false
+    });
+
+    $("video").srcObject=stream;
+    analyzing=true;
+    $("realtime").textContent="Автосканирование включено";
+    document.querySelector(".cameraBox").classList.add("scanning");
+    $("visionStatus").textContent="Камера включена. Автоматический анализ...";
+
+    await $("video").play();
+    analyzeFrame();
+
+  }catch(e){
+    $("visionStatus").textContent="Ошибка камеры: "+e.message;
+  }
+}
+
+function stopCamera(){
+  analyzing=false;
+  clearInterval(timer);
+  timer=null;
+
+  if(stream){
+    stream.getTracks().forEach(t=>t.stop());
+    stream=null;
+  }
+
+  $("video").srcObject=null;
+  document.querySelector(".cameraBox").classList.remove("scanning");
+  $("realtime").textContent="Автосканирование";
+  $("visionStatus").textContent="Камера выключена.";
+}
+
+$("cameraStart").onclick=startCamera;
+$("cameraStop").onclick=stopCamera;
+
+async function analyzeFrame(){
+  if(!stream||!analyzing||busy)return;
+
+  const v=$("video"),c=$("canvas");
+  if(v.readyState<2||!v.videoWidth)return;
+
+  busy=true;
+
+  try{
+    c.width=480;
+    c.height=Math.round(480*v.videoHeight/v.videoWidth);
+    c.getContext("2d").drawImage(v,0,0,c.width,c.height);
+
+    const image=c.toDataURL("image/jpeg",0.58);
+    const j=await post("/vision",{image});
+
+    $("visionResult").textContent=j.answer;
+    $("visionStatus").textContent=
+      "Автосканирование · "+new Date().toLocaleTimeString();
+
+  }catch(e){
+    $("visionStatus").textContent=e.message;
+  } finally {
+    busy = false;
+    if (stream && analyzing) {
+        timer = setTimeout(analyzeFrame, 1500);
+    }
+  }
+}
+
 let scene,camera,renderer,mesh,animId,drag=false,lastX=0,lastY=0,modelType="skeleton";
 function makeModel(type){if(!window.THREE)return;modelType=type;if(mesh){scene.remove(mesh);mesh.traverse(o=>{o.geometry?.dispose();if(o.material?.dispose)o.material.dispose()})}mesh=new THREE.Group();const mat=new THREE.MeshStandardMaterial({color:0x55cfff,metalness:.25,roughness:.35,wireframe:type==="skeleton"});
 function sphere(x,y,z,sx,sy,sz,color=0x55cfff){const m=new THREE.Mesh(new THREE.SphereGeometry(1,18,14),new THREE.MeshStandardMaterial({color,metalness:.2,roughness:.4,transparent:true,opacity:.88}));m.position.set(x,y,z);m.scale.set(sx,sy,sz);mesh.add(m)}
